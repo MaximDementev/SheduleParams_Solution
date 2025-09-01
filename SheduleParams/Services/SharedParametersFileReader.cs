@@ -1,59 +1,62 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text.RegularExpressions;
+using MagicEntry.Plugins.SheduleParams.Models;
 
 namespace MagicEntry.Plugins.SheduleParams.Services
 {
     /// <summary>
+    /// Информация о параметре из файла общих параметров
+    /// </summary>
+    public class SharedParameterInfo
+    {
+        public string GUID { get; set; } = string.Empty;
+        public string Name { get; set; } = string.Empty;
+        public string Group { get; set; } = string.Empty;
+        public string DataType { get; set; } = string.Empty;
+        public string DataCategory { get; set; } = string.Empty;
+    }
+
+    /// <summary>
     /// Класс для работы с файлами общих параметров Revit
     /// </summary>
-    public static class SharedParametersFileReader
+    public class SharedParametersFileReader
     {
+        #region Fields
+
+        private readonly string _filePath;
+        private SharedParametersFile _parametersFile;
+
+        #endregion
+
+        #region Constructors
+
+        /// <summary>
+        /// Инициализирует читатель файла общих параметров
+        /// </summary>
+        public SharedParametersFileReader(string filePath)
+        {
+            _filePath = filePath ?? throw new ArgumentNullException(nameof(filePath));
+            LoadParametersFile();
+        }
+
+        #endregion
+
         #region Public Methods
 
         /// <summary>
         /// Читает файл общих параметров и возвращает словарь имя->GUID
         /// </summary>
-        public static Dictionary<string, string> ReadSharedParameters(string filePath)
+        public Dictionary<string, string> ReadSharedParameters(string filePath)
         {
             var parameters = new Dictionary<string, string>();
 
-            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath))
-                return parameters;
-
             try
             {
-                var lines = File.ReadAllLines(filePath);
-                bool inParamsSection = false;
-
-                foreach (var line in lines)
+                var tempFile = new SharedParametersFile(filePath);
+                foreach (var param in tempFile.AllParameters)
                 {
-                    var trimmedLine = line.Trim();
-
-                    // Начало секции параметров
-                    if (trimmedLine.StartsWith("*PARAM"))
-                    {
-                        inParamsSection = true;
-                        continue;
-                    }
-
-                    // Конец секции или начало новой секции
-                    if (trimmedLine.StartsWith("*") && !trimmedLine.StartsWith("*PARAM"))
-                    {
-                        inParamsSection = false;
-                        continue;
-                    }
-
-                    // Обработка строки параметра
-                    if (inParamsSection && !string.IsNullOrEmpty(trimmedLine))
-                    {
-                        var paramInfo = ParseParameterLine(trimmedLine);
-                        if (paramInfo.HasValue)
-                        {
-                            parameters[paramInfo.Value.Name] = paramInfo.Value.Guid;
-                        }
-                    }
+                    parameters[param.Name] = param.GUID;
                 }
             }
             catch
@@ -64,45 +67,82 @@ namespace MagicEntry.Plugins.SheduleParams.Services
             return parameters;
         }
 
-        #endregion
-
-        #region Private Methods
-
         /// <summary>
-        /// Парсит строку параметра из файла общих параметров
-        /// Формат: GUID	NAME	DATATYPE	DATACATEGORY	GROUP	VISIBLE	DESCRIPTION	USERMODIFIABLE
+        /// Находит GUID параметра по его имени в файле общих параметров
         /// </summary>
-        private static (string Guid, string Name)? ParseParameterLine(string line)
+        public string FindParameterByName(string filePath, string parameterName)
         {
             try
             {
-                var parts = line.Split('\t');
-                if (parts.Length >= 2)
-                {
-                    var guid = parts[0].Trim();
-                    var name = parts[1].Trim();
-
-                    // Проверяем, что GUID имеет правильный формат
-                    if (IsValidGuid(guid) && !string.IsNullOrEmpty(name))
-                    {
-                        return (guid, name);
-                    }
-                }
+                var tempFile = new SharedParametersFile(filePath);
+                var parameter = tempFile.FindParameterByName(parameterName);
+                return parameter?.GUID;
             }
             catch
             {
-                // Игнорируем ошибки парсинга отдельных строк
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Находит информацию о параметре по его имени в сохраненном файле
+        /// </summary>
+        public SharedParameterInfo FindParameterByName(string parameterName)
+        {
+            try
+            {
+                if (_parametersFile == null)
+                    LoadParametersFile();
+
+                var modelParam = _parametersFile?.FindParameterByName(parameterName);
+                if (modelParam != null)
+                {
+                    return new SharedParameterInfo
+                    {
+                        GUID = modelParam.GUID,
+                        Name = modelParam.Name,
+                        Group = modelParam.Group,
+                        DataType = modelParam.DataType,
+                        DataCategory = modelParam.DataCategory
+                    };
+                }
+            }
+            catch (Exception)
+            {
+                // Return null on any error
             }
 
             return null;
         }
 
         /// <summary>
-        /// Проверяет, является ли строка валидным GUID
+        /// Перезагружает файл параметров
         /// </summary>
-        private static bool IsValidGuid(string guidString)
+        public void ReloadFile()
         {
-            return Guid.TryParse(guidString, out _);
+            LoadParametersFile();
+        }
+
+        #endregion
+
+        #region Private Methods
+
+        /// <summary>
+        /// Загружает файл параметров в модель
+        /// </summary>
+        private void LoadParametersFile()
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(_filePath) && File.Exists(_filePath))
+                {
+                    _parametersFile = new SharedParametersFile(_filePath);
+                }
+            }
+            catch
+            {
+                _parametersFile = null;
+            }
         }
 
         #endregion

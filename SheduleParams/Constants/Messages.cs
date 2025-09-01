@@ -11,6 +11,8 @@
         public const string NotScheduleViewError = "Плагин работает только со спецификациями. Откройте спецификацию и повторите попытку.";
         public const string ExecutionError = "Ошибка при выполнении плагина: {0}";
         public const string AnalysisError = "Ошибка при анализе параметров спецификации: {0}";
+        public const string NoActiveDocument = "Нет активного документа";
+        public const string CommandExecutionError = "Ошибка при выполнении команды: {0}";
 
         #endregion
 

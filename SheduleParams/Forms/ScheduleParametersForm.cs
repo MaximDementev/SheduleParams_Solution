@@ -19,7 +19,7 @@ namespace MagicEntry.Plugins.SheduleParams.Forms
         private readonly List<ScheduleParameterInfo> _parameterData;
         private readonly Document _document;
         private PluginSettingsData _settings;
-        private Dictionary<string, string> _sharedParametersGuidMap;
+        private List<ScheduleParameterInfo> _filteredParameterData;
 
         #endregion
 
@@ -32,13 +32,11 @@ namespace MagicEntry.Plugins.SheduleParams.Forms
         {
             _parameterData = parameterData ?? new List<ScheduleParameterInfo>();
             _document = document;
-            _sharedParametersGuidMap = new Dictionary<string, string>();
+            _filteredParameterData = new List<ScheduleParameterInfo>(_parameterData);
 
             InitializeComponent();
             LoadSettings();
             ConfigureDataGridView();
-            LoadSharedParametersFile();
-            UpdateParameterGuids();
             LoadParameterData();
         }
 
@@ -51,7 +49,7 @@ namespace MagicEntry.Plugins.SheduleParams.Forms
         /// </summary>
         private void LoadSettings()
         {
-            _settings = PluginSettings.LoadSettings();
+            _settings = PluginSettings.Load();
             textBoxSharedParamsFile.Text = _settings.SharedParametersFilePath;
         }
 
@@ -61,36 +59,38 @@ namespace MagicEntry.Plugins.SheduleParams.Forms
         private void SaveSettings()
         {
             _settings.SharedParametersFilePath = textBoxSharedParamsFile.Text;
-            PluginSettings.SaveSettings(_settings);
+            PluginSettings.Save(_settings);
         }
 
         /// <summary>
-        /// Загружает файл общих параметров
+        /// Применяет фильтры к данным параметров
         /// </summary>
-        private void LoadSharedParametersFile()
+        private void ApplyFilters()
         {
-            if (!string.IsNullOrEmpty(_settings.SharedParametersFilePath))
-            {
-                _sharedParametersGuidMap = SharedParametersFileReader.ReadSharedParameters(_settings.SharedParametersFilePath);
-            }
-        }
+            _filteredParameterData.Clear();
 
-        /// <summary>
-        /// Обновляет GUID общих параметров в данных
-        /// </summary>
-        private void UpdateParameterGuids()
-        {
-            foreach (var param in _parameterData.Where(p => p.ParameterType == AppConstants.SharedParameterType))
+            foreach (var param in _parameterData)
             {
-                if (_sharedParametersGuidMap.TryGetValue(param.ParameterName, out var guid))
+                bool shouldShow = false;
+
+                if (checkBoxSystemParams.Checked && param.ParameterType == AppConstants.SystemParameterType)
+                    shouldShow = true;
+                else if (checkBoxSharedParams.Checked && param.ParameterType == AppConstants.SharedParameterType)
+                    shouldShow = true;
+                else if (checkBoxProjectParams.Checked && param.ParameterType == AppConstants.ProjectParameterType)
+                    shouldShow = true;
+                else if (checkBoxCalculatedParams.Checked && param.ParameterType == AppConstants.CalculatedParameterType)
+                    shouldShow = true;
+                else if (checkBoxCombinedParams.Checked && param.ParameterType == AppConstants.CombinedParameterType)
+                    shouldShow = true;
+
+                if (shouldShow)
                 {
-                    param.Definition = $"{param.ParameterName} (GUID: {guid})";
-                }
-                else
-                {
-                    param.Definition = $"{param.ParameterName} (GUID: ---)";
+                    _filteredParameterData.Add(param);
                 }
             }
+
+            LoadParameterData();
         }
 
         /// <summary>
@@ -100,7 +100,7 @@ namespace MagicEntry.Plugins.SheduleParams.Forms
         {
             dataGridViewParameters.Rows.Clear();
 
-            foreach (var param in _parameterData.OrderBy(p => p.Order))
+            foreach (var param in _filteredParameterData.OrderBy(p => p.Order))
             {
                 var row = new DataGridViewRow();
                 row.CreateCells(dataGridViewParameters);
@@ -122,6 +122,14 @@ namespace MagicEntry.Plugins.SheduleParams.Forms
         }
 
         /// <summary>
+        /// Обработчик изменения состояния фильтров
+        /// </summary>
+        private void FilterCheckBox_CheckedChanged(object sender, System.EventArgs e)
+        {
+            ApplyFilters();
+        }
+
+        /// <summary>
         /// Обработчик нажатия кнопки выбора файла общих параметров
         /// </summary>
         private void buttonBrowseSharedParams_Click(object sender, System.EventArgs e)
@@ -140,10 +148,35 @@ namespace MagicEntry.Plugins.SheduleParams.Forms
                 {
                     textBoxSharedParamsFile.Text = openFileDialog.FileName;
                     SaveSettings();
-                    LoadSharedParametersFile();
-                    UpdateParameterGuids();
-                    LoadParameterData();
+                    ReloadParameterAnalysis();
                 }
+            }
+        }
+
+        /// <summary>
+        /// Перезагружает анализ параметров с учетом нового файла общих параметров
+        /// </summary>
+        private void ReloadParameterAnalysis()
+        {
+            try
+            {
+                // Получаем активную спецификацию из документа
+                var activeView = _document.ActiveView;
+                if (activeView is ViewSchedule schedule)
+                {
+                    var analyzer = new ScheduleParameterAnalyzer(_document);
+                    var newParameterData = analyzer.AnalyzeScheduleParameters(schedule);
+
+                    _parameterData.Clear();
+                    _parameterData.AddRange(newParameterData);
+
+                    ApplyFilters();
+                }
+            }
+            catch (System.Exception ex)
+            {
+                MessageBox.Show($"Ошибка при перезагрузке анализа: {ex.Message}", "Ошибка",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
@@ -152,17 +185,33 @@ namespace MagicEntry.Plugins.SheduleParams.Forms
         /// </summary>
         private void buttonUpdateSharedParams_Click(object sender, System.EventArgs e)
         {
-            using (var saveFileDialog = new SaveFileDialog())
-            {
-                saveFileDialog.Filter = "JSON файлы (*.json)|*.json|Все файлы (*.*)|*.*";
-                saveFileDialog.Title = "Выберите место для сохранения резервной копии";
-                saveFileDialog.FileName = "SharedParametersBackup.json";
+            var sharedParameters = _parameterData.Where(p => p.ParameterType == AppConstants.SharedParameterType).ToList();
 
-                if (saveFileDialog.ShowDialog() == DialogResult.OK)
+            if (!sharedParameters.Any())
+            {
+                MessageBox.Show("В спецификации нет общих параметров для обновления.", "Информация",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            using (var selectionForm = new SharedParameterSelectionForm(sharedParameters))
+            {
+                if (selectionForm.ShowDialog() == DialogResult.OK && selectionForm.SelectedParameters.Any())
                 {
-                    var result = SharedParameterUpdater.UpdateSharedParameters(_document, saveFileDialog.FileName);
-                    MessageBox.Show(result, "Результат обновления", MessageBoxButtons.OK,
-                        result.StartsWith("Успешно") ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                    using (var saveFileDialog = new SaveFileDialog())
+                    {
+                        saveFileDialog.Filter = "JSON файлы (*.json)|*.json|Все файлы (*.*)|*.*";
+                        saveFileDialog.Title = "Выберите место для сохранения резервной копии";
+                        saveFileDialog.FileName = "SharedParametersBackup.json";
+
+                        if (saveFileDialog.ShowDialog() == DialogResult.OK)
+                        {
+                            var result = SharedParameterUpdater.UpdateSelectedSharedParameters(
+                                _document, selectionForm.SelectedParameters, saveFileDialog.FileName);
+                            MessageBox.Show(result, "Результат обновления", MessageBoxButtons.OK,
+                                result.StartsWith("Успешно") ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                        }
+                    }
                 }
             }
         }

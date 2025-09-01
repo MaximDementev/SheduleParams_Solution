@@ -28,6 +28,22 @@ namespace MagicEntry.Plugins.SheduleParams.Services
         #region Public Methods
 
         /// <summary>
+        /// Загружает настройки из файла (статический метод для совместимости)
+        /// </summary>
+        public static PluginSettingsData Load()
+        {
+            return LoadSettings();
+        }
+
+        /// <summary>
+        /// Сохраняет настройки в файл (статический метод для совместимости)
+        /// </summary>
+        public static void Save(PluginSettingsData settings)
+        {
+            SaveSettings(settings);
+        }
+
+        /// <summary>
         /// Загружает настройки из файла
         /// </summary>
         public static PluginSettingsData LoadSettings()

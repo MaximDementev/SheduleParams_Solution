@@ -4,6 +4,7 @@ using System.Linq;
 using Autodesk.Revit.DB;
 using MagicEntry.Plugins.SheduleParams.Constants;
 using MagicEntry.Plugins.SheduleParams.Models;
+using MagicEntry.Plugins.SheduleParams.Services;
 
 namespace MagicEntry.Plugins.SheduleParams.Services
 {
@@ -42,10 +43,25 @@ namespace MagicEntry.Plugins.SheduleParams.Services
                 var result = new List<ScheduleParameterInfo>();
                 var definition = schedule.Definition;
 
+                var settings = PluginSettings.Load();
+                SharedParametersFileReader sharedParamsReader = null;
+
+                if (!string.IsNullOrEmpty(settings.SharedParametersFilePath))
+                {
+                    try
+                    {
+                        sharedParamsReader = new SharedParametersFileReader(settings.SharedParametersFilePath);
+                    }
+                    catch
+                    {
+                        // Если не удалось загрузить файл, продолжаем без него
+                    }
+                }
+
                 for (int i = 0; i < definition.GetFieldCount(); i++)
                 {
                     var field = definition.GetField(i);
-                    var paramInfo = AnalyzeScheduleField(field, i + 1);
+                    var paramInfo = AnalyzeScheduleField(field, i + 1, sharedParamsReader);
                     result.Add(paramInfo);
                 }
 
@@ -64,7 +80,7 @@ namespace MagicEntry.Plugins.SheduleParams.Services
         /// <summary>
         /// Анализирует отдельное поле спецификации
         /// </summary>
-        private ScheduleParameterInfo AnalyzeScheduleField(ScheduleField field, int order)
+        private ScheduleParameterInfo AnalyzeScheduleField(ScheduleField field, int order, SharedParametersFileReader sharedParamsReader)
         {
             var paramInfo = new ScheduleParameterInfo
             {
@@ -76,7 +92,7 @@ namespace MagicEntry.Plugins.SheduleParams.Services
             // Определяем тип поля
             if (field.FieldType == ScheduleFieldType.Instance || field.FieldType == ScheduleFieldType.ElementType)
             {
-                AnalyzeParameterField(field, paramInfo);
+                AnalyzeParameterField(field, paramInfo, sharedParamsReader);
             }
             else if (field.FieldType == ScheduleFieldType.CombinedParameter)
             {
@@ -107,7 +123,7 @@ namespace MagicEntry.Plugins.SheduleParams.Services
         /// <summary>
         /// Анализирует параметрическое поле
         /// </summary>
-        private void AnalyzeParameterField(ScheduleField field, ScheduleParameterInfo paramInfo)
+        private void AnalyzeParameterField(ScheduleField field, ScheduleParameterInfo paramInfo, SharedParametersFileReader sharedParamsReader)
         {
             var parameterId = field.ParameterId;
 
@@ -134,14 +150,14 @@ namespace MagicEntry.Plugins.SheduleParams.Services
             else
             {
                 // Положительные ID - это пользовательские параметры
-                AnalyzeUserParameter(parameterId, paramInfo, field);
+                AnalyzeUserParameter(parameterId, paramInfo, field, sharedParamsReader);
             }
         }
 
         /// <summary>
         /// Анализирует пользовательский параметр (проектный или общий)
         /// </summary>
-        private void AnalyzeUserParameter(ElementId parameterId, ScheduleParameterInfo paramInfo, ScheduleField field)
+        private void AnalyzeUserParameter(ElementId parameterId, ScheduleParameterInfo paramInfo, ScheduleField field, SharedParametersFileReader sharedParamsReader)
         {
             try
             {
@@ -155,7 +171,18 @@ namespace MagicEntry.Plugins.SheduleParams.Services
                         // Это общий параметр
                         paramInfo.ParameterType = AppConstants.SharedParameterType;
                         var definition = sharedParam.GetDefinition();
-                        paramInfo.Definition = $"{definition.Name} (Общий параметр)";
+
+                        string guid = "---";
+                        if (sharedParamsReader != null)
+                        {
+                            var sharedParamInfo = sharedParamsReader.FindParameterByName(definition.Name);
+                            if (sharedParamInfo != null)
+                            {
+                                guid = sharedParamInfo.GUID;
+                            }
+                        }
+
+                        paramInfo.Definition = guid;
                         paramInfo.Categories = GetSharedParameterCategoriesFromElement(sharedParam);
                     }
                     else
@@ -192,7 +219,18 @@ namespace MagicEntry.Plugins.SheduleParams.Services
                         if (IsSharedParameterByName(foundDefinition.Name))
                         {
                             paramInfo.ParameterType = AppConstants.SharedParameterType;
-                            paramInfo.Definition = $"{foundDefinition.Name} (Общий параметр)";
+
+                            string guid = "---";
+                            if (sharedParamsReader != null)
+                            {
+                                var sharedParamInfo = sharedParamsReader.FindParameterByName(foundDefinition.Name);
+                                if (sharedParamInfo != null)
+                                {
+                                    guid = sharedParamInfo.GUID;
+                                }
+                            }
+
+                            paramInfo.Definition = guid;
                         }
                         else
                         {
